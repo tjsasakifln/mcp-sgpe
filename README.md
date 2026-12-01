@@ -82,6 +82,9 @@ Para repetir um teste no Portal Externo com link público já disponível:
 .venv/bin/mcp-sgpe --inspect "$URL_PUBLICA_DO_PROCESSO" --peca P0001 --pagina 1
 ```
 
+Para repetir o piloto via protocolo MCP real, execute
+`.venv/bin/python tests/smoke_live.py`. O script não imprime texto das peças.
+
 No piloto ao vivo, o processo SED 00125564/2023 foi aberto de um link publicado,
 com 120 peças e 80 tramitações encontradas na consulta. Duas peças avulsas foram
 lidas pelo MCP. Uma delas continha citações a SCTI 00000086/2023 e SEA 00000237/2020.
