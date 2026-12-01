@@ -1,0 +1,9 @@
+__pycache__/
+.venv/
+*.egg-info/
+dist/
+build/
+.env*
+*.pdf
+*.har
+catalogo-local.json

@@ -1,0 +1,16 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "mcp-sgpe"
+version = "0.1.0"
+description = "Servidor MCP somente leitura para peças do SGPe de Santa Catarina"
+requires-python = ">=3.11"
+dependencies = ["httpx>=0.28,<1", "mcp>=1.26,<2", "pypdf>=6.8,<7"]
+
+[project.scripts]
+mcp-sgpe = "mcp_sgpe.server:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
