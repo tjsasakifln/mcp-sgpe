@@ -43,6 +43,22 @@ def numero_canonico(value: str) -> str:
     return f"{m[1]} {int(m[2]):08d}/{m[3]}"
 
 
+def catalogo_canonico(obj: object, limite: int) -> dict[str, str]:
+    if not isinstance(obj, dict) or len(obj) > limite:
+        raise ValueError
+    catalogo = {}
+    links = set()
+    for numero, link in obj.items():
+        if not isinstance(numero, str) or not isinstance(link, str) or not DETAIL_PATTERN.fullmatch(link):
+            raise ValueError
+        numero = numero_canonico(numero)
+        if numero in catalogo or link in links:
+            raise ValueError
+        catalogo[numero] = link
+        links.add(link)
+    return catalogo
+
+
 @dataclass(frozen=True)
 class Page:
     pagina: int
@@ -51,9 +67,33 @@ class Page:
     links: tuple[str, ...] = ()
 
 
-def extract_pages(data: bytes, start: int, count: int, use_ocr: bool = False) -> tuple[int, list[Page]]:
+def validar_intervalo_paginas(start: int, count: int) -> None:
     if not (1 <= start and 1 <= count <= 12):
         raise ConsultaErro("intervalo_invalido", "Informe página inicial positiva e 1 a 12 páginas.")
+
+
+def _links_da_pagina(page) -> tuple[str, ...]:
+    try:
+        annots = page["/Annots"]
+    except (PdfReadError, ValueError, KeyError, TypeError, RecursionError):
+        return ()
+    if not isinstance(annots, list):
+        return ()
+    links = []
+    for annotation in annots[:200]:
+        try:
+            obj = annotation.get_object()
+            action = obj["/A"]
+            url = action["/URI"] if action["/S"] == "/URI" else None
+            if isinstance(url, str) and DETAIL_PATTERN.fullmatch(url):
+                links.append(url)
+        except (PdfReadError, ValueError, KeyError, TypeError, AttributeError, RecursionError):
+            continue
+    return tuple(links)
+
+
+def extract_pages(data: bytes, start: int, count: int, use_ocr: bool = False) -> tuple[int, list[Page]]:
+    validar_intervalo_paginas(start, count)
     if len(data) > MAX_PDF_BYTES:
         raise ConsultaErro("limite_peca", "A peça excede o limite de 24 MiB.")
     if not data.startswith(b"%PDF-"):
@@ -92,17 +132,7 @@ def extract_pages(data: bytes, start: int, count: int, use_ocr: bool = False) ->
                 scanned = local_ocr(i)
                 if len(scanned) > len(text):
                     text, method = scanned, "ocr"
-            links = []
-            for annotation in (page.get("/Annots") or [])[:200]:
-                try:
-                    obj = annotation.get_object()
-                    action = obj.get("/A")
-                    url = action.get("/URI") if action and action.get("/S") == "/URI" else None
-                    if isinstance(url, str) and DETAIL_PATTERN.fullmatch(url):
-                        links.append(url)
-                except (PdfReadError, ValueError, KeyError, TypeError, AttributeError):
-                    continue
-            pages.append(Page(i, text, method, tuple(links)))
+            pages.append(Page(i, text, method, _links_da_pagina(page)))
         return total, pages
     except (PdfReadError, ValueError, KeyError, TypeError, OSError, RecursionError, OverflowError):
         raise ConsultaErro("pdf_invalido", "Não foi possível interpretar o PDF da peça.") from None

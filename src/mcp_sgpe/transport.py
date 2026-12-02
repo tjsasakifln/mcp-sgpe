@@ -11,7 +11,7 @@ from urllib.parse import parse_qsl, urlsplit
 
 import httpx
 
-from .model import ConsultaErro, DETAIL_PATTERN, MAX_PDF_BYTES, PORTAL, numero_canonico
+from .model import ConsultaErro, DETAIL_PATTERN, MAX_PDF_BYTES, PORTAL, catalogo_canonico, numero_canonico
 
 HOST = "https://sgpe.sea.sc.gov.br"
 API = PORTAL + "/adm/portal-servicos-backend"
@@ -31,6 +31,14 @@ VIEW_FILE = re.compile(
 )
 QUERY_LIMIT = 6 * 1024 * 1024
 PORTAL_SEARCH = PORTAL + "/portal-externo/atendimento"
+MAX_PIECES = 5000
+
+
+def _chaves_unicas(pairs):
+    value = dict(pairs)
+    if len(value) != len(pairs):
+        raise ValueError
+    return value
 
 
 @dataclass(frozen=True)
@@ -83,20 +91,11 @@ class Portal:
                 raw = file.read(512_001)
             if len(raw) > 512_000:
                 raise ValueError
-            obj = json.loads(raw)
-            if not isinstance(obj, dict) or len(obj) > 1000:
-                raise ValueError
-            catalog = {}
-            for num, url in obj.items():
-                if not isinstance(url, str) or not DETAIL_PATTERN.fullmatch(url):
-                    raise ValueError
-                canonical = numero_canonico(num)
-                if canonical in catalog:
-                    raise ValueError
-                catalog[canonical] = url
-            return cls(catalog)
-        except (OSError, ValueError, ConsultaErro):
-            raise ConsultaErro("catalogo_invalido", "O catálogo precisa mapear números do SGPe para links públicos de processo.") from None
+            obj = json.loads(raw, object_pairs_hook=_chaves_unicas)
+            return cls(catalogo_canonico(obj, 1000))
+        except (OSError, ValueError, RecursionError, ConsultaErro):
+            raise ConsultaErro("catalogo_invalido",
+                "O catálogo precisa mapear números únicos do SGPe para links públicos de processo distintos.") from None
 
     def close(self):
         self.client.close()
@@ -136,14 +135,15 @@ class Portal:
             raise ConsultaErro("resposta_inesperada", "O SGPe devolveu um formato inesperado.")
         return obj
 
-    def open(self, value: str) -> Process:
+    def open(self, value: str, *, links_temporarios: dict[str, str] | None = None) -> Process:
         value = value.strip()
-        number = None
+        links_temporarios = links_temporarios or {}
         if DETAIL_PATTERN.fullmatch(value):
             link = value
+            number = next((n for n, url in links_temporarios.items() if url == link), None)
         else:
             number = numero_canonico(value)
-            link = self.catalog.get(number)
+            link = links_temporarios.get(number) or self.catalog.get(number)
             if not link:
                 raise ConsultaErro("link_publico_necessario",
                     "Consulta automática por número não está disponível neste adaptador. Use o link público gerado pelo SGPe ou cadastre a relação no catálogo local.")
@@ -160,9 +160,12 @@ class Portal:
                                   json={"chave_externa": key})
             if not isinstance(meta.get("numero"), str) or meta.get("mensagemErro"):
                 raise ConsultaErro("processo_indisponivel", "O link público não devolveu um processo acessível.")
-            canonical = numero_canonico(meta["numero"])
+            try:
+                canonical = numero_canonico(meta["numero"])
+            except ConsultaErro:
+                raise ConsultaErro("resposta_inesperada", "O SGPe devolveu um número de processo inválido.") from None
             if number and canonical != number:
-                raise ConsultaErro("identidade_divergente", "O link cadastrado aponta para outro processo.")
+                raise ConsultaErro("identidade_divergente", "O link informado para esse número aponta para outro processo.")
             pieces, state = [], "sem_pasta_publica"
             if meta.get("documentoSigiloso") is True:
                 state = "restrito"
@@ -175,13 +178,15 @@ class Portal:
             process = Process(canonical, link, str(meta.get("titulo") or meta.get("nmAssunto") or "")[:400],
                               str(meta.get("situacao") or meta.get("estado") or "")[:200],
                               self._tramitacoes(meta), pieces, state)
-            if len(self.cache) >= 24:
-                self.cache.pop(next(iter(self.cache)))
-            self.cache[link] = (monotonic() + 180, process)
+            if canonical not in links_temporarios:
+                if len(self.cache) >= 24:
+                    self.cache.pop(next(iter(self.cache)))
+                self.cache[link] = (monotonic() + 180, process)
         if number and process.numero != number:
-            raise ConsultaErro("identidade_divergente", "O link cadastrado aponta para outro processo.")
-        # O link é a fonte. Não gravamos a associação no disco.
-        self.catalog.setdefault(process.numero, link)
+            raise ConsultaErro("identidade_divergente", "O link informado para esse número aponta para outro processo.")
+        # O par temporário não entra no catálogo nem por uma segunda via, como um hiperlink da peça.
+        if process.numero not in links_temporarios:
+            self.catalog.setdefault(process.numero, link)
         return process
 
     @staticmethod
@@ -227,21 +232,25 @@ class Portal:
         if not isinstance(raw, list):
             raise ConsultaErro("pasta_indisponivel", "O SGPe não devolveu a lista de peças.")
         result = []
+        visao_reconhecida = False
         for view in raw:
             if not isinstance(view, dict) or view.get("nmVisao") not in {"Peças", "Documentos"}:
                 continue
             cls = view.get("nmClass")
             if not isinstance(cls, str) or not CLASS.fullmatch(cls):
                 continue
-            items = view.get("itens") or []
+            items = view.get("itens")
+            if items is None:
+                items = []
             if isinstance(items, dict):
                 items = [items]
             if not isinstance(items, list):
                 continue
+            visao_reconhecida = True
             for item in items:
                 if not isinstance(item, dict) or not isinstance(item.get("nm"), str):
                     continue
-                if len(result) >= 5000:
+                if len(result) >= MAX_PIECES:
                     raise ConsultaErro("limite_pecas", "A lista ultrapassou o limite suportado.")
                 params = {}
                 state = "disponivel"
@@ -262,6 +271,8 @@ class Portal:
                         state = "sem_visualizacao_avulsa"
                 result.append(Piece(f"P{len(result)+1:04}", item["nm"][:500], state, cls,
                                     {**params, "pastaType": fields["pastaType"]} if state == "disponivel" else {}))
+        if raw and not visao_reconhecida:
+            raise ConsultaErro("pasta_indisponivel", "O formato da lista de peças não foi reconhecido.")
         return result
 
     def piece_bytes(self, p: Piece) -> bytes:
