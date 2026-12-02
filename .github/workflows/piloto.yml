@@ -1,0 +1,22 @@
+name: Piloto público
+
+on: workflow_dispatch
+
+permissions:
+  contents: read
+
+jobs:
+  piloto:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
+        with:
+          version: "0.13.10"
+          python-version: "3.12"
+          enable-cache: false
+      - name: Consultar o portal oficial via MCP stdio
+        run: uv run --locked --no-editable python tests/smoke_live.py --verificar-link-temporario

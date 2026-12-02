@@ -67,10 +67,11 @@ def create_server(factory=Portal.from_env) -> FastMCP:
     @server.tool(annotations=READ_ONLY)
     def seguir_referencias(processo: PROCESS, ctx: Context, pecas: list[ID] | None = None,
                            profundidade: int = 1, max_processos: int = 5,
-                           max_pecas: int = 6, paginas_por_peca: int = 3) -> CallToolResult:
-        """Busca referências nas peças selecionadas e tenta abrir os processos citados com links conhecidos."""
+                           max_pecas: int = 6, paginas_por_peca: int = 3,
+                           links_publicos: dict[str, str] | None = None) -> CallToolResult:
+        """Busca referências nas peças selecionadas. Aceita até 10 pares de número e link público do SGPe em links_publicos, só para esta chamada."""
         return payload(run_safe(svc(ctx).follow, processo, pecas or [], profundidade,
-                                max_processos, max_pecas, paginas_por_peca))
+                                max_processos, max_pecas, paginas_por_peca, links_publicos))
     return server
 
 
