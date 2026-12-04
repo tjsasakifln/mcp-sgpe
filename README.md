@@ -1,5 +1,7 @@
 # mcp-sgpe
 
+> **In English:** An unofficial, read-only MCP server for SGPe, the administrative case system of the State of Santa Catarina, Brazil. Given a public case link, it lists the case documents, extracts text and references from each one, and follows links to related cases, using the official viewer over HTTP (no browser automation, no CAPTCHA bypass, no files written to disk). Docs below are in Portuguese.
+
 Servidor MCP de consulta, não oficial, para o SGPe de Santa Catarina. Abre a Pasta
 Digital a partir de um link público de processo já emitido pelo portal. Lê as
 peças avulsas usando o visualizador oficial via HTTP, sem Playwright, sem chamar
